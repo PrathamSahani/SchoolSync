@@ -1,0 +1,497 @@
+openapi: 3.1.0
+info:
+  title: SchoolSync schema registry and clean-table service
+  version: 1.0.0
+  description: |
+    The API you must build for the SchoolSync take-home assignment. Paths, request and response
+    shapes are fixed. Read the assignment brief first; this file is the exact contract.
+
+    Conventions used everywhere:
+    - Every request carries an `X-Api-Key` header. `seed/tenants.json` maps keys to school groups (tenants).
+    - A missing or unknown key gets `401`. A key used on another tenant's path gets `404` for every
+      resource, never the data and never `403`.
+    - Errors use `application/problem+json` (RFC 9457) with `type`, `title`, `status` and `detail`.
+    - "Empty" means a value that is missing from the row, is only whitespace, or (after trimming)
+      equals one of the column's `empty_values`. Text values are trimmed of surrounding whitespace.
+    - A dataset exists for a tenant when it has at least one row in `raw_records`.
+
+    Converting values (casting), used by checks and builds alike. Values are trimmed first.
+    - integer: optional sign then digits, e.g. `-12`, `0078`. No commas, no decimal point.
+    - decimal: optional sign then digits with an optional fractional part, e.g. `78.5`, `.5`, `100`.
+    - boolean: case-insensitive `y`, `yes`, `true`, `t`, `1` → true; `n`, `no`, `false`, `f`, `0` → false.
+    - date: must match the column's `format` exactly and be a real calendar date. Formats:
+      `DD/MM/YYYY`, `MM/DD/YYYY`, `DD-MM-YYYY`, `MM-DD-YYYY`, `YYYY-MM-DD`, `DD-Mon-YYYY` (e.g. 05-Jul-2026).
+      A date column without a `format` is invalid (422).
+    - text: always converts.
+servers:
+  - url: http://localhost:8000
+security:
+  - ApiKey: []
+paths:
+  /v1/tenants/{tenant}/suggestions:
+    post:
+      summary: Check an AI suggestion against the dataset's raw rows
+      description: |
+        Runs every check (see `CheckResult`) and returns a decision:
+        `404` if the tenant has no raw rows for `dataset`.
+        - `rejected` if a suggested column appears in none of the dataset's raw rows.
+        - `needs_review` if any other check fails, or if the change from the latest version needs a person
+          (see `VersionDetail.change_type`).
+        - `approved` otherwise. An approved suggestion is saved as a new version at once. If its design is
+          identical to the latest version, no new version is created and `version` is the existing number.
+      parameters: [{ $ref: '#/components/parameters/Tenant' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Suggestion' }
+      responses:
+        '201':
+          description: Suggestion recorded and checked
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuggestionResult' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/tenants/{tenant}/suggestions/{suggestion_id}:
+    get:
+      summary: Get a suggestion and its latest check result
+      parameters:
+        - { $ref: '#/components/parameters/Tenant' }
+        - { name: suggestion_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuggestionResult' }
+          description: The suggestion
+        '404': { $ref: '#/components/responses/Problem' }
+  /v1/tenants/{tenant}/suggestions/{suggestion_id}/approve:
+    post:
+      summary: A person approves a needs_review suggestion, optionally changing columns
+      description: |
+        Column overrides are merged into the suggestion by `source_name`; only the fields given change.
+        The checks then run again.
+        - Data checks (`column_exists`, `type_cast`, `not_empty`, `id_unique`, `id_not_empty`, `id_present`)
+          must now pass. If any fails, respond `409` with the new result in the problem's `result` field,
+          and nothing is saved.
+        - Judgement checks (`leading_zeros`, `date_ambiguous`) and changes that need a person are accepted
+          by this approval.
+        On success the design is saved as a version (or the identical latest version is returned).
+        Approving a suggestion that is already `approved` returns `409`.
+      parameters:
+        - { $ref: '#/components/parameters/Tenant' }
+        - { name: suggestion_id, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Approval' }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SuggestionResult' }
+          description: Approved and saved
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/tenants/{tenant}/datasets/{dataset}/versions:
+    get:
+      summary: List saved versions of a dataset, oldest first
+      parameters: [{ $ref: '#/components/parameters/Tenant' }, { $ref: '#/components/parameters/Dataset' }]
+      responses:
+        '200':
+          description: Versions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dataset, versions]
+                properties:
+                  dataset: { type: string }
+                  versions:
+                    type: array
+                    items:
+                      type: object
+                      required: [version, change_type, created_at]
+                      properties:
+                        version: { type: integer }
+                        change_type: { $ref: '#/components/schemas/ChangeType' }
+                        created_at: { type: string, format: date-time }
+        '404': { $ref: '#/components/responses/Problem' }
+  /v1/tenants/{tenant}/datasets/{dataset}/versions/{version}:
+    get:
+      summary: One saved version in full
+      parameters:
+        - { $ref: '#/components/parameters/Tenant' }
+        - { $ref: '#/components/parameters/Dataset' }
+        - { name: version, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VersionDetail' }
+          description: The version
+        '404': { $ref: '#/components/responses/Problem' }
+  /v1/tenants/{tenant}/datasets/{dataset}/builds:
+    post:
+      summary: Build (or rebuild) the clean table for a version
+      description: |
+        Returns `202` at once; the build runs in the background. Building the same version again replaces
+        its clean table and rejected values, so nothing is duplicated. While a build runs, readers of that
+        version see the previous complete build (or `409 not_built` if there is none).
+
+        A row is rejected when any of its values fails to convert (`cannot_convert`), or when a column that
+        can't be empty, or an ID column, is empty (`empty_not_allowed`). Every such value is recorded.
+        Among the rows left, a row whose ID repeats an earlier row's ID is rejected (`duplicate_id`,
+        recorded once with `column` null); the row with the lowest `source_file`, `source_row` keeps it.
+        `rows_received` = `rows_loaded` + `rows_rejected`. A version whose columns appear in no raw row
+        still builds: a missing value is simply empty.
+      parameters: [{ $ref: '#/components/parameters/Tenant' }, { $ref: '#/components/parameters/Dataset' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version: { type: integer }
+      responses:
+        '202':
+          description: Build started
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job_id]
+                properties:
+                  job_id: { type: string }
+        '404': { $ref: '#/components/responses/Problem' }
+  /v1/tenants/{tenant}/jobs/{job_id}:
+    get:
+      summary: Build progress and row counts
+      parameters:
+        - { $ref: '#/components/parameters/Tenant' }
+        - { name: job_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+          description: The job
+        '404': { $ref: '#/components/responses/Problem' }
+  /v1/tenants/{tenant}/datasets/{dataset}/rows:
+    get:
+      summary: Clean rows, page by page
+      description: |
+        Rows from the clean table of `version`, ordered by `source_file` then `source_row`. Without
+        `version`, rows come from the active version if one has been activated (bonus), otherwise from
+        the highest version that has a completed build. Each row has `source_file`, `source_row` and
+        one field per column, named by its `meaning`, with typed values: integers and decimals as JSON
+        numbers, booleans as JSON booleans, dates as `YYYY-MM-DD`, empty values as null.
+        `409` with type ending `not_built` if the version has no completed build.
+      parameters:
+        - { $ref: '#/components/parameters/Tenant' }
+        - { $ref: '#/components/parameters/Dataset' }
+        - { name: version, in: query, schema: { type: integer } }
+        - { name: limit, in: query, schema: { type: integer, default: 100, maximum: 1000 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dataset, version, rows, next_cursor]
+                properties:
+                  dataset: { type: string }
+                  version: { type: integer }
+                  rows: { type: array, items: { type: object } }
+                  next_cursor: { type: [string, 'null'] }
+          description: A page of rows
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /v1/tenants/{tenant}/datasets/{dataset}/rejected:
+    get:
+      summary: Values that could not be loaded, page by page
+      parameters:
+        - { $ref: '#/components/parameters/Tenant' }
+        - { $ref: '#/components/parameters/Dataset' }
+        - { name: version, in: query, required: true, schema: { type: integer } }
+        - { name: limit, in: query, schema: { type: integer, default: 100, maximum: 1000 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dataset, version, items, next_cursor]
+                properties:
+                  dataset: { type: string }
+                  version: { type: integer }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [source_file, source_row, column, value, reason]
+                      properties:
+                        source_file: { type: string }
+                        source_row: { type: integer }
+                        column: { type: [string, 'null'], description: source column name; null for duplicate_id }
+                        value: { type: [string, 'null'] }
+                        reason: { type: string, enum: [cannot_convert, empty_not_allowed, duplicate_id] }
+                  next_cursor: { type: [string, 'null'] }
+          description: A page of rejected values, ordered by source_file, source_row, column
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /v1/tenants/{tenant}/joins/check:
+    post:
+      summary: Can two clean tables be joined safely?
+      description: |
+        Uses the version given on each side, or the same default as `GET rows` when omitted. Columns are
+        named by `meaning`. Empty values never match. `422` if a column is not in that version, or if the
+        two columns have different types; `409` if a side has no completed build.
+        - `left_unique` / `right_unique`: no non-empty value repeats on that side.
+        - `match_rate`: share of left rows (with a non-empty value) that find at least one right row.
+        - `kind`: `one_to_one`, `many_to_one`, `one_to_many` or `many_to_many`, from the two uniqueness flags.
+        - `double_counts`: true when some left row matches more than one right row.
+        - `decision`: `safe` when `double_counts` is false and `match_rate` is at least 0.95; otherwise `unsafe`.
+      parameters: [{ $ref: '#/components/parameters/Tenant' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [left, right]
+              properties:
+                left: { $ref: '#/components/schemas/JoinSide' }
+                right: { $ref: '#/components/schemas/JoinSide' }
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [left_rows, right_rows, left_unique, right_unique, match_rate, kind, double_counts, decision]
+                properties:
+                  left_rows: { type: integer }
+                  right_rows: { type: integer }
+                  left_unique: { type: boolean }
+                  right_unique: { type: boolean }
+                  match_rate: { type: number }
+                  kind: { type: string, enum: [one_to_one, many_to_one, one_to_many, many_to_many] }
+                  double_counts: { type: boolean }
+                  decision: { type: string, enum: [safe, unsafe] }
+          description: The check
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+  /v1/tenants/{tenant}/datasets/{dataset}/versions/{version}/activate:
+    post:
+      summary: (Bonus) Make a version the one readers see, without downtime
+      description: |
+        Builds the version if needed, checks it, then switches readers to it in one step.
+        Refused (`409`) if any row loaded by the currently active version is rejected by the new one,
+        or if, over rows loaded by both, the sum of any integer or decimal column present in both
+        (same meaning) differs. Activating the version that is already active is a no-op `200`.
+      parameters:
+        - { $ref: '#/components/parameters/Tenant' }
+        - { $ref: '#/components/parameters/Dataset' }
+        - { name: version, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: Active
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dataset, active_version]
+                properties:
+                  dataset: { type: string }
+                  active_version: { type: integer }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /v1/tenants/{tenant}/datasets/{dataset}/versions/{version}/rollback:
+    post:
+      summary: (Bonus) Switch readers back from this active version to the one active before it
+      parameters:
+        - { $ref: '#/components/parameters/Tenant' }
+        - { $ref: '#/components/parameters/Dataset' }
+        - { name: version, in: path, required: true, schema: { type: integer } }
+      responses:
+        '200':
+          description: Rolled back
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dataset, active_version]
+                properties:
+                  dataset: { type: string }
+                  active_version: { type: integer }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+components:
+  securitySchemes:
+    ApiKey: { type: apiKey, in: header, name: X-Api-Key }
+  parameters:
+    Tenant: { name: tenant, in: path, required: true, schema: { type: string } }
+    Dataset: { name: dataset, in: path, required: true, schema: { type: string } }
+  responses:
+    Problem:
+      description: Error
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status, detail]
+      properties:
+        type: { type: string, description: 'A URI or tag; ends with a short code such as not_built or invalid_suggestion' }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        result: { $ref: '#/components/schemas/SuggestionResult' }
+    Meaning:
+      type: string
+      enum: [student_id, student_name, class, section, date_of_birth, admission_date, house, class_teacher,
+             room, class_strength, date, attendance_status, subject, exam, exam_date, marks, max_marks, remarks,
+             other]
+    ColumnType:
+      type: string
+      enum: [text, integer, decimal, date, boolean]
+    Column:
+      type: object
+      required: [source_name, meaning, type, can_be_empty, part_of_id]
+      properties:
+        source_name: { type: string, minLength: 1, maxLength: 200, description: key in raw row_data }
+        meaning: { $ref: '#/components/schemas/Meaning' }
+        type: { $ref: '#/components/schemas/ColumnType' }
+        format: { type: string, description: 'Required for type date. See the casting rules above.' }
+        can_be_empty: { type: boolean }
+        part_of_id: { type: boolean }
+        empty_values: { type: array, items: { type: string }, default: [], description: 'Values that count as empty, e.g. ["AB"]' }
+        confidence: { type: number, minimum: 0, maximum: 1 }
+    Suggestion:
+      type: object
+      required: [dataset, columns]
+      description: |
+        `422` if: a field is missing or of the wrong type, a meaning or type is not in the lists, a date
+        column has no valid `format`, two columns share a `source_name` or a `meaning`,
+        or `tenant_id` is given and differs from the path tenant.
+      properties:
+        tenant_id: { type: string }
+        dataset: { type: string, pattern: '^[a-z][a-z0-9_]{0,62}$' }
+        columns: { type: array, minItems: 1, items: { $ref: '#/components/schemas/Column' } }
+    Approval:
+      type: object
+      properties:
+        approved_by: { type: string }
+        columns:
+          type: array
+          items:
+            type: object
+            required: [source_name]
+            properties:
+              source_name: { type: string }
+              meaning: { $ref: '#/components/schemas/Meaning' }
+              type: { $ref: '#/components/schemas/ColumnType' }
+              format: { type: string }
+              can_be_empty: { type: boolean }
+              part_of_id: { type: boolean }
+              empty_values: { type: array, items: { type: string } }
+    CheckResult:
+      type: object
+      required: [check, column, passed, checked, failed, failure_rate, sample_rows]
+      description: |
+        One result per check (and per column, for column checks). `failure_rate` = failed / checked.
+        - `column_exists` (column): the source column appears in at least one raw row. checked = 1.
+        - `type_cast` (column, type not text): non-empty values that fail to convert; passes if failure_rate <= 0.001.
+          checked = non-empty values.
+        - `leading_zeros` (column, type integer or decimal): non-empty values with a leading zero followed by a
+          digit (`000123`, `07.5`; not `0` or `0.5`); passes if failed = 0.
+        - `date_ambiguous` (column, type date with format DD/MM/YYYY, MM/DD/YYYY, DD-MM-YYYY or MM-DD-YYYY):
+          looks only at values that convert with the suggested format (checked). A value is ambiguous if it
+          is also a valid date with day and month swapped (failed). Fails if checked > 0 and every checked
+          value is ambiguous: nothing in the data shows which order is right.
+        - `not_empty` (column, can_be_empty false): empty values; passes if failed = 0. checked = rows.
+        - `id_present` (table): at least one column has part_of_id true. checked = 1.
+        - `id_not_empty` (table): rows where any ID column is empty. checked = rows.
+        - `id_unique` (table): rows whose ID (all ID columns, trimmed) repeats an earlier row, in
+          `source_file`, `source_row` order. Rows with an empty ID value are left out (id_not_empty counts
+          them). checked = rows with a full ID.
+        `id_not_empty` and `id_unique` are reported only when at least one column is part of the ID.
+        Checks are listed in suggestion column order (column checks), then the table checks.
+        `sample_rows`: up to 10 failing rows, as `{source_file, source_row}`, lowest first.
+      properties:
+        check: { type: string, enum: [column_exists, type_cast, leading_zeros, date_ambiguous, not_empty, id_present, id_not_empty, id_unique] }
+        column: { type: [string, 'null'], description: source_name for column checks; null for table checks }
+        passed: { type: boolean }
+        checked: { type: integer }
+        failed: { type: integer }
+        failure_rate: { type: number }
+        sample_rows:
+          type: array
+          items:
+            type: object
+            properties:
+              source_file: { type: string }
+              source_row: { type: integer }
+    SuggestionResult:
+      type: object
+      required: [suggestion_id, dataset, decision, version, change_type, checks]
+      properties:
+        suggestion_id: { type: string }
+        dataset: { type: string }
+        decision: { type: string, enum: [approved, needs_review, rejected] }
+        version: { type: [integer, 'null'], description: the saved version when approved; otherwise null }
+        change_type: { oneOf: [{ $ref: '#/components/schemas/ChangeType' }, { type: 'null' }], description: compared with the latest version; null when nothing changed }
+        checks: { type: array, items: { $ref: '#/components/schemas/CheckResult' } }
+    ChangeType:
+      type: string
+      enum: [first_version, column_added, column_removed, column_renamed, type_widened, other]
+      description: |
+        Compared with the latest saved version, matching columns by `source_name`:
+        - `first_version`: no earlier version.
+        - `column_added`: only new columns.
+        - `column_removed`: only columns removed.
+        - `column_renamed`: exactly one column removed and one added, with the same meaning and type.
+        - `type_widened`: same columns; the only changes are integer → decimal.
+        - `other`: anything else, including any other change to a column's fields.
+        A change needs a person (decision `needs_review`) when it is `other`, when it removes a column
+        whose `can_be_empty` was false, or when the set of ID columns changes (a rename of an ID column
+        keeps the ID unchanged).
+    VersionDetail:
+      type: object
+      required: [dataset, version, change_type, columns, created_at]
+      properties:
+        dataset: { type: string }
+        version: { type: integer }
+        change_type: { $ref: '#/components/schemas/ChangeType' }
+        columns: { type: array, items: { $ref: '#/components/schemas/Column' } }
+        created_at: { type: string, format: date-time }
+    Job:
+      type: object
+      required: [job_id, dataset, version, status, rows_received, rows_loaded, rows_rejected]
+      properties:
+        job_id: { type: string }
+        dataset: { type: string }
+        version: { type: integer }
+        status: { type: string, enum: [queued, running, succeeded, failed] }
+        rows_received: { type: [integer, 'null'] }
+        rows_loaded: { type: [integer, 'null'] }
+        rows_rejected: { type: [integer, 'null'] }
+        error: { type: [string, 'null'] }
+    JoinSide:
+      type: object
+      required: [dataset, column]
+      properties:
+        dataset: { type: string }
+        column: { $ref: '#/components/schemas/Meaning' }
+        version: { type: integer }

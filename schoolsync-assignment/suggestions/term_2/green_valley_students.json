@@ -1,0 +1,64 @@
+{
+  "tenant_id": "green_valley",
+  "dataset": "students",
+  "columns": [
+    {
+      "source_name": "Roll_No",
+      "meaning": "student_id",
+      "type": "text",
+      "can_be_empty": false,
+      "part_of_id": true,
+      "confidence": 0.96
+    },
+    {
+      "source_name": "Name",
+      "meaning": "student_name",
+      "type": "text",
+      "can_be_empty": false,
+      "part_of_id": false,
+      "confidence": 0.98
+    },
+    {
+      "source_name": "Class",
+      "meaning": "class",
+      "type": "text",
+      "can_be_empty": false,
+      "part_of_id": false,
+      "confidence": 0.91
+    },
+    {
+      "source_name": "Section",
+      "meaning": "section",
+      "type": "text",
+      "can_be_empty": false,
+      "part_of_id": true,
+      "confidence": 0.93
+    },
+    {
+      "source_name": "Date_of_Birth",
+      "meaning": "date_of_birth",
+      "type": "date",
+      "format": "DD/MM/YYYY",
+      "can_be_empty": false,
+      "part_of_id": false,
+      "confidence": 0.95
+    },
+    {
+      "source_name": "Admission_Date",
+      "meaning": "admission_date",
+      "type": "date",
+      "format": "DD/MM/YYYY",
+      "can_be_empty": true,
+      "part_of_id": false,
+      "confidence": 0.9
+    },
+    {
+      "source_name": "House",
+      "meaning": "house",
+      "type": "text",
+      "can_be_empty": true,
+      "part_of_id": false,
+      "confidence": 0.89
+    }
+  ]
+}

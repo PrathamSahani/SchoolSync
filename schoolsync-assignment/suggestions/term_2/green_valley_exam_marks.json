@@ -1,0 +1,49 @@
+{
+  "tenant_id": "green_valley",
+  "dataset": "exam_marks",
+  "columns": [
+    {
+      "source_name": "Roll_No",
+      "meaning": "student_id",
+      "type": "text",
+      "can_be_empty": false,
+      "part_of_id": true,
+      "confidence": 0.95
+    },
+    {
+      "source_name": "Subject",
+      "meaning": "subject",
+      "type": "text",
+      "can_be_empty": false,
+      "part_of_id": true,
+      "confidence": 0.97
+    },
+    {
+      "source_name": "Exam",
+      "meaning": "exam",
+      "type": "text",
+      "can_be_empty": false,
+      "part_of_id": true,
+      "confidence": 0.95
+    },
+    {
+      "source_name": "Marks",
+      "meaning": "marks",
+      "type": "decimal",
+      "can_be_empty": true,
+      "part_of_id": false,
+      "confidence": 0.93,
+      "empty_values": [
+        "AB"
+      ]
+    },
+    {
+      "source_name": "Max_Marks",
+      "meaning": "max_marks",
+      "type": "integer",
+      "can_be_empty": false,
+      "part_of_id": false,
+      "confidence": 0.96
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "tenant_id": "green_valley",
+  "dataset": "classes",
+  "columns": [
+    {
+      "source_name": "Class",
+      "meaning": "class",
+      "type": "text",
+      "can_be_empty": false,
+      "part_of_id": true,
+      "confidence": 0.94
+    },
+    {
+      "source_name": "Section",
+      "meaning": "section",
+      "type": "text",
+      "can_be_empty": false,
+      "part_of_id": true,
+      "confidence": 0.94
+    },
+    {
+      "source_name": "Class_Teacher",
+      "meaning": "class_teacher",
+      "type": "text",
+      "can_be_empty": true,
+      "part_of_id": false,
+      "confidence": 0.97
+    },
+    {
+      "source_name": "Room",
+      "meaning": "room",
+      "type": "text",
+      "can_be_empty": true,
+      "part_of_id": false,
+      "confidence": 0.88
+    }
+  ]
+}

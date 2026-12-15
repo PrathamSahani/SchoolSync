@@ -1,0 +1,31 @@
+{
+  "tenant_id": "green_valley",
+  "dataset": "attendance",
+  "columns": [
+    {
+      "source_name": "Roll_No",
+      "meaning": "student_id",
+      "type": "text",
+      "can_be_empty": false,
+      "part_of_id": true,
+      "confidence": 0.96
+    },
+    {
+      "source_name": "Date",
+      "meaning": "date",
+      "type": "date",
+      "format": "DD/MM/YYYY",
+      "can_be_empty": false,
+      "part_of_id": true,
+      "confidence": 0.97
+    },
+    {
+      "source_name": "Status",
+      "meaning": "attendance_status",
+      "type": "text",
+      "can_be_empty": false,
+      "part_of_id": false,
+      "confidence": 0.95
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "tenant_id": "sunrise",
+  "dataset": "students",
+  "columns": [
+    {
+      "source_name": "Admission No",
+      "meaning": "student_id",
+      "type": "text",
+      "can_be_empty": false,
+      "part_of_id": true,
+      "confidence": 0.97
+    },
+    {
+      "source_name": "Student Name",
+      "meaning": "student_name",
+      "type": "text",
+      "can_be_empty": false,
+      "part_of_id": false,
+      "confidence": 0.98
+    },
+    {
+      "source_name": "Std",
+      "meaning": "class",
+      "type": "text",
+      "can_be_empty": false,
+      "part_of_id": false,
+      "confidence": 0.9
+    },
+    {
+      "source_name": "Div",
+      "meaning": "section",
+      "type": "text",
+      "can_be_empty": false,
+      "part_of_id": false,
+      "confidence": 0.87
+    },
+    {
+      "source_name": "DOB",
+      "meaning": "date_of_birth",
+      "type": "date",
+      "format": "DD-MM-YYYY",
+      "can_be_empty": false,
+      "part_of_id": false,
+      "confidence": 0.94
+    }
+  ]
+}

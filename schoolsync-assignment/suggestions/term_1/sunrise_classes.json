@@ -1,0 +1,30 @@
+{
+  "tenant_id": "sunrise",
+  "dataset": "classes",
+  "columns": [
+    {
+      "source_name": "Std",
+      "meaning": "class",
+      "type": "integer",
+      "can_be_empty": false,
+      "part_of_id": true,
+      "confidence": 0.84
+    },
+    {
+      "source_name": "Class Teacher",
+      "meaning": "class_teacher",
+      "type": "text",
+      "can_be_empty": true,
+      "part_of_id": false,
+      "confidence": 0.97
+    },
+    {
+      "source_name": "Strength",
+      "meaning": "class_strength",
+      "type": "integer",
+      "can_be_empty": true,
+      "part_of_id": false,
+      "confidence": 0.92
+    }
+  ]
+}
