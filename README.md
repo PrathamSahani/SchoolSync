@@ -151,14 +151,3 @@ builds replace the same version instead of duplicating rows.
 Readers receive the active version when one has been activated. Otherwise, they
 receive the highest version with a completed build.
 
-## Submission and pull request
-
-1. Initialize or open the repository in Git.
-2. Commit the starter repository as `main` as the baseline.
-3. Create a feature branch such as `feature/schoolsync`.
-4. Add all implementation, tests, and documentation.
-5. Push the branch and open a pull request into `main`.
-6. Include setup steps, test results, assumptions, and any known remaining work.
-
-Do not include `.env`, `.venv`, PostgreSQL data directories, local databases,
-credentials, or temporary test output.
